@@ -16,5 +16,6 @@ await build({
   bundle: true,
   format: "esm",
   platform: "node",
+  define: { "import.meta.main": "false" },
   external: ["cloudflare:node"]
 });
