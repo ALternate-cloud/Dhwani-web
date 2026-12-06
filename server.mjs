@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { createDecipheriv } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { searchYouTubeMusic } from "./youtube-music.mjs";
+import { artistsOf } from "./collections.mjs";
 import { leadArtist, mergeCatalogResults, moodTag, rankRadio, searchRank, searchText, titleArtistQueries, uniqueRecordings } from "./catalog-tools.mjs";
 
 const files = new Map([
@@ -181,14 +182,22 @@ async function catalogSearch(url, res, chartTracks) {
 
 async function youtubeMatch(url, res) {
   const title = (url.searchParams.get("title") ?? "").trim().slice(0, 150);
-  const artist = leadArtist((url.searchParams.get("artist") ?? "").slice(0, 150));
+  const credit = (url.searchParams.get("artist") ?? "").slice(0, 150);
+  const artist = leadArtist(credit);
   const duration = Number(url.searchParams.get("duration")) || 0;
-  const name = searchText(artist);
-  if (!title || !name) return json(res, 400, { error: "Song and artist are required." });
+  if (!title || !searchText(artist)) return json(res, 400, { error: "Song and artist are required." });
+  const credits = [...new Set([artist, ...artistsOf({ artist: credit })])].slice(0, 4);
+  const names = credits.map(searchText).filter(Boolean);
+  const matches = (track) => searchText(track.title) === searchText(title) &&
+    names.some((name) => ` ${searchText(track.artist)} `.includes(` ${name} `)) &&
+    (!duration || !track.duration || Math.abs(track.duration - duration) <= 18);
   const tracks = await searchYouTubeMusic(`${title} ${artist}`);
-  const match = tracks.find((track) => searchText(track.title) === searchText(title) &&
-    ` ${searchText(track.artist)} `.includes(` ${name} `) &&
-    (!duration || !track.duration || Math.abs(track.duration - duration) <= 18));
+  let match = tracks.find(matches);
+  if (!match) {
+    const alternatives = await Promise.all(credits.slice(1).map((name) =>
+      searchYouTubeMusic(`${title} ${name}`).catch(() => [])));
+    match = alternatives.flat().find(matches);
+  }
   return match ? json(res, 200, match) : json(res, 404, { error: "No matching YouTube recording." });
 }
 
